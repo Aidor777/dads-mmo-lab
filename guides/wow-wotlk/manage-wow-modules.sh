@@ -88,6 +88,7 @@ DB_ROOT_PASSWORD="password"   # acore-docker default
 # Module registry: key|name|repo url|sql dirs (comma-sep)
 declare -a MODULE_REGISTRY=(
     "mod-ah-bot|Auction House Bot|https://github.com/azerothcore/mod-ah-bot.git|world"
+    "mod-ah-bot-plus|Auction House Bot Plus|https://github.com/NathanHandley/mod-ah-bot-plus.git|world"
     "mod-solocraft|Solocraft (solo dungeon/raid scaling)|https://github.com/azerothcore/mod-solocraft.git|world"
     "mod-aoe-loot|AoE Loot|https://github.com/azerothcore/mod-aoe-loot.git|world"
     "mod-learn-spells|Learn Spells on Levelup|https://github.com/azerothcore/mod-learn-spells.git|world"
@@ -513,6 +514,7 @@ server_attach() {
 # Format: "module-key|database|filename1.sql filename2.sql ..."
 declare -a MODULE_UPDATE_FILES=(
     "mod-ah-bot|acore_world|auctionhousebot_professionItems.sql mod_auctionhousebot.sql"
+    "mod-ah-bot-plus|acore_world|"
     "mod-transmog|acore_characters|trasmorg.sql"
     "mod-1v1-arena|acore_characters|"
     "mod-solocraft|acore_world|"
@@ -1066,6 +1068,104 @@ configure_ahbot() {
     print_info "It adds ~75 items per cycle — full population takes hours."
 }
 
+configure_ahbot_plus() {
+    print_step "Configuring Auction House Bot Plus"
+
+    if ! module_is_installed "mod-ah-bot-plus"; then
+        print_error "mod-ah-bot-plus is not installed yet!"
+        print_info "Add it first via the main menu (Add modules)."
+        return 1
+    fi
+
+    echo ""
+    echo -e "${WHITE}The Auction House Bot Plus needs a player account and character${RST}"
+    echo -e "${WHITE}to act as. The bot uses this character to list items.${RST}"
+    echo ""
+    echo -e "${WHITE}${BOLD}Required steps:${RST}"
+    echo -e "${WHITE}  1. From the main menu, attach to worldserver console${RST}"
+    echo -e "${WHITE}  2. Run: ${CYAN}account create AHBOT YourPasswordHere${RST}"
+    echo -e "${WHITE}  3. Detach: ${BOLD}Ctrl+P Ctrl+Q${RST}"
+    echo -e "${WHITE}  4. Log in with WoW client using that account${RST}"
+    echo -e "${WHITE}  5. Create ONE character (race/class/faction don't matter)${RST}"
+    echo -e "${WHITE}  6. Log out of WoW completely${RST}"
+    echo -e "${WHITE}  7. Come back here${RST}"
+    echo ""
+    echo -e "${YELLOW}⚠️  The bot character should NOT be used for play.${RST}"
+    echo -e "${YELLOW}   It will be busy listing items 24/7.${RST}"
+    echo ""
+
+    if ! ask_yes_no "Have you completed steps 1-6 above?"; then
+        print_info "OK — run me again when ready."
+        return 0
+    fi
+
+    echo ""
+    print_info "Characters found in your database:"
+    echo ""
+    local chars
+    chars=$(list_characters)
+    if [ -z "$chars" ]; then
+        print_error "No characters found in the database!"
+        print_info "Did you log in with the WoW client and create one?"
+        print_info "(The database must be running too — check Server Status.)"
+        return 1
+    fi
+    printf "  %-6s | %-20s | %-10s\n" "GUID" "Name" "Account ID"
+    echo "  -------|----------------------|----------"
+    echo "$chars" | while IFS=$'\t' read -r guid name account; do
+        printf "  %-6s | %-20s | %-10s\n" "$guid" "$name" "$account"
+    done
+    echo ""
+
+    printf "${WHITE}Enter the GUID of the bot character: ${RST}"
+    read -r bot_guid
+    if ! [[ "$bot_guid" =~ ^[0-9]+$ ]]; then
+        print_error "Not a number — aborting."
+        return 1
+    fi
+
+    local bot_info
+    bot_info=$(echo "$chars" | awk -v g="$bot_guid" -F'\t' '$1 == g')
+    if [ -z "$bot_info" ]; then
+        print_error "GUID $bot_guid not found in the character list."
+        return 1
+    fi
+    local bot_account=$(echo "$bot_info" | cut -f3)
+    local bot_name=$(echo "$bot_info" | cut -f2)
+    print_success "Selected: $bot_name (GUID $bot_guid, account $bot_account)"
+
+    local conf_dist="$SERVER_DIR/modules/mod-ah-bot-plus/conf/mod_ahbot.conf.dist"
+    if [ ! -f "$conf_dist" ]; then
+        print_error "Couldn't find $conf_dist"
+        return 1
+    fi
+
+    mkdir -p "$SERVER_DIR/conf/modules"
+    local conf_active="$SERVER_DIR/conf/modules/mod_ahbot.conf"
+    cp "$conf_dist" "$conf_active"
+
+    sed -i \
+        -e "s|^AuctionHouseBot.GUIDs *=.*|AuctionHouseBot.GUIDs = ${bot_guid}|" \
+        -e "s|^AuctionHouseBot.EnableSeller *=.*|AuctionHouseBot.EnableSeller = true|" \
+        -e "s|^AuctionHouseBot.Buyer.Enabled *=.*|AuctionHouseBot.Buyer.Enabled = true|" \
+        "$conf_active"
+
+    print_success "Wrote $conf_active"
+
+    refresh_container_names
+    if container_running "$WORLD_CONTAINER"; then
+        docker cp "$conf_active" \
+            "${WORLD_CONTAINER}:/azerothcore/env/dist/etc/modules/mod_ahbot.conf" \
+            2>/dev/null || true
+        print_info "Conf pushed to running worldserver"
+        print_info "Restart worldserver from the main menu (Restart Server) to activate."
+    fi
+
+    echo ""
+    print_info "AH Bot Plus will start populating auctions on next worldserver start."
+    print_info "It adds ~75 items per cycle — full population takes hours."
+}
+
 # ─────────────────────────────────────────────────────────────
 # MAIN MENUS
 # ─────────────────────────────────────────────────────────────
@@ -1156,6 +1256,12 @@ menu_add() {
             print_info "AH Bot is installed but not yet configured."
             if ask_yes_no "Configure AH Bot now (assign a bot character)?"; then
                 configure_ahbot
+            fi
+        elif [ "$key" = "mod-ah-bot-plus" ]; then
+            echo ""
+            print_info "AH Bot Plus is installed but not yet configured."
+            if ask_yes_no "Configure AH Bot Plus now (assign a bot character)?"; then
+                configure_ahbot_plus
             fi
         fi
     done
@@ -1365,7 +1471,8 @@ main_menu() {
         echo -e "${WHITE}    1) Add modules${RST}"
         echo -e "${WHITE}    2) Remove modules${RST}"
         echo -e "${WHITE}    3) List installed modules${RST}"
-        echo -e "${WHITE}    4) Configure / reconfigure AH Bot${RST}"
+        #echo -e "${WHITE}    4) Configure / reconfigure AH Bot${RST}"
+        echo -e "${WHITE}    4) Configure / reconfigure AH Bot Plus${RST}"
         echo -e "${WHITE}    5) Rebuild worldserver${RST}"
         echo ""
         echo -e "  ${GOLD}── Server Controls ──${RST}"
@@ -1387,7 +1494,8 @@ main_menu() {
             1)  menu_add ;;
             2)  menu_remove ;;
             3)  menu_list ;;
-            4)  configure_ahbot; press_enter ;;
+            #4)  configure_ahbot; press_enter ;;
+            4)  configure_ahbot_plus; press_enter ;;
             5)  rebuild_worldserver; press_enter ;;
             6)  server_status; press_enter ;;
             7)  server_start; press_enter ;;
