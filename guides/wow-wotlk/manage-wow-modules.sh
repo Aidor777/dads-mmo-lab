@@ -96,6 +96,8 @@ declare -a MODULE_REGISTRY=(
     "mod-autobalance|Auto Balance (dynamic difficulty)|https://github.com/azerothcore/mod-autobalance.git|world"
     "mod-transmog|Transmogrification|https://github.com/azerothcore/mod-transmog.git|world,characters"
     "mod-1v1-arena|1v1 Arena|https://github.com/azerothcore/mod-1v1-arena.git|characters"
+    "mod-individual-xp|Individual XP|https://github.com/azerothcore/mod-individual-xp|characters"
+    "mod-quest-loot-party|Quest Loot Party|https://github.com/pangolp/mod-quest-loot-party|world"
 )
 
 # ─────────────────────────────────────────────────────────────
@@ -522,6 +524,8 @@ declare -a MODULE_UPDATE_FILES=(
     "mod-learn-spells|acore_world|"
     "mod-individual-progression|acore_world|"
     "mod-autobalance|acore_world|"
+    "mod-individual-xp|acore_characters|"
+    "mod-quest-party-loot|acore_world|"
 )
 
 # Discover the actual SQL filenames in a module's sql dir.
